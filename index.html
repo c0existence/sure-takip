@@ -44,7 +44,10 @@ label.chk{display:flex;gap:12px;align-items:center;min-height:48px}
 #hata{color:var(--red);font-weight:600}
 #durum{margin-top:14px;font-size:14px;color:var(--mut)}
 #durum.yok{color:var(--red);font-weight:600}
-#ara{margin-top:16px}
+#ara{margin-top:12px}
+#suz{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+#suz button{flex:none;min-height:44px;padding:8px 14px;font-size:15px;white-space:nowrap}
+#suz button[aria-pressed=true]{background:var(--ana);border-color:var(--ana);color:#fff}
 #liste{margin-top:16px;display:grid;gap:10px}
 .is{background:var(--kart);border:1px solid var(--line);border-left:6px solid var(--yesil);border-radius:var(--r);box-shadow:var(--golge);padding:14px 16px;display:grid;grid-template-columns:76px minmax(0,1fr);gap:14px;align-items:center}
 .is.red{border-left-color:var(--fill)}
@@ -76,11 +79,12 @@ footer{margin-top:24px;font-size:14px;color:var(--mut);display:grid;gap:12px;jus
 
   <div id="gor" hidden>
     <p id="durum" aria-live="polite"></p>
+    <div id="suz" role="group" aria-label="İş türü"></div>
     <input type="search" id="ara" placeholder="Dosya no veya işin adı ara" aria-label="Ara" autocomplete="off">
     <div id="liste"></div>
   </div>
 
-  <footer><p>Deneme sürümü. Buradaki kayıtlar uydurmadır.</p></footer>
+  <footer><p>Liste bilgisayarınızdaki programdan gelir. Buradan değişiklik yapılamaz.</p></footer>
 </main>
 <script>
 const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -112,7 +116,16 @@ async function coz(k,p){
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-CBC',iv},k.s,v)));
 }
 
-let paket=null,anah=null,veri=null,baglanti=true,bozuk=false,mesgul=false;
+/* Bilgisayardaki programla aynı sıra ve sayı: süresi dolan ve yaklaşanlar önce (kırmızı), kalanlarda hedefe kalan gün */
+function durum(o,t){
+  const s=gun(o.son),h=gun(o.hedef)??s;
+  if(s===null){if(h===null)return null;const k=h-t;return{g:k<=0?0:1,red:false,num:Math.max(k,0),alt:k<=0?'bugün bakın':'gün sonra bakın',sira:h}}
+  const k=s-t,r=h-t;
+  if(k<0)return{g:0,red:true,num:-k,alt:'gün önce süre doldu',sira:s};
+  if(k<=3||r<=0)return{g:0,red:true,num:k,alt:k===0?'bugün son gün':'gün, son güne',sira:s};
+  return{g:1,red:false,num:r,alt:'gün, hedefinize',sira:h};
+}
+let paket=null,anah=null,veri=null,baglanti=true,bozuk=false,mesgul=false,suz='';
 async function getir(){
   const dur=new AbortController(),z=setTimeout(()=>dur.abort(),15000);
   try{const r=await fetch('veri.json?t='+Date.now(),{cache:'no-store',signal:dur.signal});if(!r.ok)throw 0;const p=await r.json();if(!gecerli(p))throw 0;baglanti=true;return p}
@@ -150,20 +163,24 @@ function ciz(){
   const t=bugun(),u=new Date(veri.uretildi),q=$('ara').value.trim().toLocaleLowerCase('tr');
   $('durum').className=baglanti&&!bozuk?'':'yok';
   $('durum').textContent=(bozuk?'Yeni liste açılamadı, telefondaki eski kopya gösteriliyor. ':baglanti?'':'İnternet yok, telefondaki kopya gösteriliyor. ')+'Liste bilgisayardan '+u.toLocaleDateString('tr-TR',{day:'numeric',month:'long'})+' '+u.toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'})+' saatinde alındı.';
-  const l=(veri.isler||[]).map(o=>({o,s:gun(o.son)??gun(o.hedef)})).filter(x=>x.s!==null&&(!q||[x.o.ad,x.o.alt].join(' ').toLocaleLowerCase('tr').includes(q))).sort((a,b)=>a.s-b.s);
-  $('liste').innerHTML=l.length?l.map(({o,s})=>{const k=s-t,sureli=gun(o.son)!==null;
-    return`<div class="is ${sureli&&k<=3?'red':''}"><span class="num"><b>${Math.abs(k)}</b><small>${sureli?k<0?'gün önce doldu':k===0?'bugün son gün':'gün kaldı':k<=0?'bugün bakın':'gün sonra bakın'}</small></span><span><span class="ad">${esc(o.ad)}</span><span class="alt"><span class="cip">${TUR[o.tur]||''}</span>${esc(o.alt||'')}</span><span class="tar">${sureli?'Son gün':'Bakılacak'} <strong>${esc(fmt(s,{day:'numeric',month:'long',year:'numeric',weekday:'short'}))}</strong></span></span></div>`}).join(''):'<p class="mut">Bu aramaya uyan iş yok.</p>';
+  const hep=(veri.isler||[]).map(o=>({o,d:durum(o,t)})).filter(x=>x.d).sort((a,b)=>a.d.g-b.d.g||a.d.sira-b.d.sira);
+  if(suz&&!hep.some(x=>x.o.tur===suz))suz='';
+  $('suz').innerHTML=[['','Hepsi'],...Object.entries(TUR)].map(([k,ad])=>({k,ad,n:hep.filter(x=>!k||x.o.tur===k).length})).filter(x=>!x.k||x.n).map(x=>`<button type="button" data-s="${x.k}" aria-pressed="${suz===x.k}">${x.ad} ${x.n}</button>`).join('');
+  const l=hep.filter(x=>(!suz||x.o.tur===suz)&&(!q||[x.o.ad,x.o.alt].join(' ').toLocaleLowerCase('tr').includes(q)));
+  $('liste').innerHTML=l.length?l.map(({o,d})=>{const sureli=gun(o.son)!==null,s=gun(o.son)??gun(o.hedef),hd=gun(o.hedef),dr=gun(o.dur),kis={day:'numeric',month:'short',weekday:'short'};
+    return`<div class="is ${d.red?'red':''}"><span class="num"><b>${d.num}</b><small>${d.alt}</small></span><span><span class="ad">${esc(o.ad)}</span><span class="alt"><span class="cip">${TUR[o.tur]||''}</span>${esc(o.alt||'')}</span><span class="tar">${sureli?'Son gün':'Bakılacak'} <strong>${esc(fmt(s,{day:'numeric',month:'long',year:'numeric',weekday:'short'}))}</strong></span>${sureli&&hd!==null&&hd<s?`<span class="tar mut">Hedef ${esc(fmt(hd,kis))}</span>`:''}${dr!==null?`<span class="tar mut">Duruşma ${esc(fmt(dr,{...kis,year:'numeric'}))}</span>`:''}</span></div>`}).join(''):`<p class="mut">${hep.length?'Bu aramaya uyan iş yok.':'Açık iş yok.'}</p>`;
 }
 $('form').addEventListener('submit',async e=>{
-  e.preventDefault();const p=$('parola').value;if(!p||!paket)return;
+  e.preventDefault();const p=$('parola').value.trim().normalize('NFC');if(!p||!paket)return;
   $('ac').disabled=true;$('ac').textContent='Açılıyor';$('hata').hidden=true;
   try{const k=await anahtarUret(p,paket);veri=await coz(k,paket);anah=k;if($('hatirla').checked)await depo.koy('anahtar',k).catch(()=>{});$('parola').value='';ciz()}
   catch(x){$('hata').textContent=x?.message==='parola'?'Parola yanlış.':'Liste açılamadı. Uygulamayı kapatıp yeniden açın.';$('hata').hidden=false}
   finally{$('ac').disabled=false;$('ac').textContent='Listeyi aç'}
 });
-$('kilitle').onclick=async()=>{await depo.sil('anahtar');anah=null;veri=null;$('ara').value='';ciz();$('parola').focus()};
+$('kilitle').onclick=async()=>{await depo.sil('anahtar');anah=null;veri=null;suz='';$('ara').value='';ciz();$('parola').focus()};
 $('dene').onclick=()=>{ciz();yenile()};
 $('ara').addEventListener('input',ciz);
+$('suz').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;suz=b.dataset.s;ciz()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){$('tarih').textContent=fmt(bugun(),{day:'numeric',month:'long',year:'numeric',weekday:'long'});yenile()}});
 addEventListener('online',yenile);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
